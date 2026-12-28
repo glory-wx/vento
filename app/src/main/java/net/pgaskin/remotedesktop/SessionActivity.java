@@ -605,6 +605,8 @@ public final class SessionActivity extends Activity
     }
 
     boolean captureHardwareKey(KeyEvent event) {
+        // Let native capture handle its own Escape escape gesture and delivery.
+        if (SystemKeyboardCapture.supported() && SystemKeyboardCapture.enabled(this)) return false;
         if (view == null || locked() || isInPictureInPictureMode()) return false;
         final boolean desktopFocused = view.hasWindowFocus() && view.isFocused();
         final boolean controllerFocused = capture != null

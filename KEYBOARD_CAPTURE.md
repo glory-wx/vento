@@ -4,6 +4,14 @@ Based on tag v10, commit f93f996. The upstream default branch is master.
 
 ## Usage
 
+On Android 36.1 and newer, use the single **Disable phone system keyboard
+shortcuts** switch in Vento settings. No accessibility service is required.
+Native capture applies to the focused session window and ends when leaving it.
+Android reserves some keys and shortcuts; long-press Escape to escape capture.
+The public API is detected at runtime to retain the v10 Android build toolchain.
+
+For older systems, the optional accessibility fallback is available:
+
 1. Install app-debug.apk from the Keyboard capture APK Actions artifact. It can coexist with the official release.
 2. Open Vento settings > Capture system keyboard shortcuts.
 3. Enable the Vento service in Android Accessibility settings and return to the remote session.
