@@ -284,7 +284,11 @@ jobs:
         with:
           retries: 3
           script: |
-            for (const name of ['Vento.apk', 'vento-rvnc.apk', 'vento-rustdesk.apk']) {
+            const tag = ${{ toJSON(needs.version.outputs.tag) }}
+            require('fs').writeFileSync('android-update.json', JSON.stringify({
+              tag, versionCode: Number(tag.slice(1))
+            }))
+            for (const name of ['android-update.json', 'Vento.apk', 'vento-rvnc.apk', 'vento-rustdesk.apk']) {
               await github.rest.repos.uploadReleaseAsset({
                 owner: context.repo.owner,
                 repo: context.repo.repo,

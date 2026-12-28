@@ -146,8 +146,7 @@ final backendModules = [
 ]
 
 dependencies {
-    // The input stack, from `control/`. Its tests live there, which is why
-    // this module has none.
+    testImplementation 'junit:junit:4.13.2'
     implementation project(':control')
 
     implementation project(':backends')

@@ -3,12 +3,13 @@
     SPDX-FileCopyrightText: 2026 Patrick Gaskin
     SPDX-License-Identifier: GPL-3.0-or-later
 
-    The provider serves this one cache directory and nothing else. The data
+    The provider serves these two cache directories and nothing else. The data
     that matters (the connections and sealed passwords in shared preferences,
     the previews under files/) is deliberately not reachable: a provider that
     could reach it would be one misrouted URI away from serving it.
 -->
 <paths>
+    <cache-path name="updates" path="updates/" />
     <cache-path
         name="screenshots"
         path="screenshots/" />

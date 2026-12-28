@@ -153,6 +153,7 @@ public final class HomeActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (!BuildConfig.DEBUG) UpdateController.check(this, false);
         adapter.reload();
     }
 

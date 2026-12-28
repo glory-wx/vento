@@ -269,6 +269,10 @@ public final class SettingsActivity extends AppCompatToolbarActivity {
                     () -> startActivity(new Intent(requireContext(), LicensesActivity.class))));
             screen.addPreference(link(R.string.settings_source,
                     R.string.settings_source_summary, this::openSource));
+            if (!BuildConfig.DEBUG) {
+                screen.addPreference(link(R.string.update_check, 0,
+                        () -> UpdateController.check(requireActivity(), true)));
+            }
             screen.addPreference(version());
         }
 

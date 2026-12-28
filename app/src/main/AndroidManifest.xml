@@ -40,6 +40,7 @@
         dialog and no error.
     -->
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!--
         Add-ons: a package is visible if it declares this action. No package
