@@ -44,5 +44,16 @@ public final class KeyboardCaptureService extends AccessibilityService {
     }
 
     @Override public void onAccessibilityEvent(AccessibilityEvent event) { }
-    @Override public void onInterrupt() { held.clear(); }
+    private void releaseKeys() {
+        final SessionActivity activity = target.get();
+        if (!held.isEmpty() && activity != null) activity.releaseCapturedKeys();
+        held.clear();
+    }
+
+    @Override public void onInterrupt() { releaseKeys(); }
+
+    @Override public void onDestroy() {
+        releaseKeys();
+        super.onDestroy();
+    }
 }
