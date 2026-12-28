@@ -1,0 +1,1 @@
+Check for updates automatically or from Settings, download through mirrors, and verify the APK before installation. Add system keyboard shortcut capture and a toolbar action to switch windows.
