@@ -1,6 +1,6 @@
-﻿# External keyboard shortcut capture (v10)
+# External keyboard shortcut capture
 
-Based on tag v10, commit f93f996. The upstream default branch is master.
+Developed and device-tested on tag v10 (f93f996), then ported to the upstream master branch for this pull request.
 
 ## Usage
 
@@ -12,7 +12,7 @@ The public API is detected at runtime to retain the v10 Android build toolchain.
 
 For older systems, the optional accessibility fallback is available:
 
-1. Install app-debug.apk from the Keyboard capture APK Actions artifact. It can coexist with the official release.
+1. Install app-debug.apk from the App job in the ci Actions workflow. It can coexist with the official release.
 2. Open Vento settings > Capture system keyboard shortcuts.
 3. Enable the Vento service in Android Accessibility settings and return to the remote session.
 4. Disable the service in Accessibility settings to stop capture.
@@ -32,4 +32,4 @@ Android may require Allow restricted settings in the app information menu before
 
 ## Build
 
-The keyboard-apk workflow uses the existing Android CI toolchain on a GitHub Linux runner. It builds a debug APK with the repository fixed debug key. No local SDK/NDK installation is needed. The APK cannot replace an official release signed by the original author.
+The existing ci workflow builds the app with the Android toolchain on a GitHub Linux runner. It builds a debug APK with the repository fixed debug key. No local SDK/NDK installation is needed. The APK cannot replace an official release signed by the original author.
