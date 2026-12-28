@@ -967,6 +967,11 @@ public final class SessionView extends View implements ZoomSink, CursorControlle
         return super.dispatchKeyEvent(ev);
     }
 
+    /** Release modifiers if the optional accessibility filter is disabled mid-chord. */
+    public void releaseHardwareKeys() {
+        keys.releaseAll();
+    }
+
     /**
      * A mouse's side buttons can arrive as Back/Forward key events instead
      * of motion button state. Back is reserved (it leaves this screen), so a

@@ -604,6 +604,10 @@ public final class SessionActivity extends Activity
     }
 
     /** Only the focused desktop accepts filtered keys; sheets and IME keep theirs. */
+    void releaseCapturedKeys() {
+        if (view != null) view.releaseHardwareKeys();
+    }
+
     boolean captureHardwareKey(KeyEvent event) {
         if (view == null || locked() || isInPictureInPictureMode()) return false;
         final boolean desktopFocused = view.hasWindowFocus() && view.isFocused();
