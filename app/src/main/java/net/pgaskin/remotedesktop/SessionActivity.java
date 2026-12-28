@@ -435,6 +435,7 @@ public final class SessionActivity extends Activity
                         | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
             }
             presentation.show();
+            SystemKeyboardCapture.apply(this, presentation.getWindow(), true);
             if (phoneSoftInputMode < 0) {
                 phoneSoftInputMode = getWindow().getAttributes().softInputMode;
             }
@@ -851,6 +852,8 @@ public final class SessionActivity extends Activity
     protected void onResume() {
         super.onResume();
         KeyboardCaptureService.activate(this);
+        SystemKeyboardCapture.apply(this, getWindow(), true);
+        if (presentation != null) SystemKeyboardCapture.apply(this, presentation.getWindow(), true);
         refreshSettings();
         if (capture != null) {
             // The capture setting may have changed on the settings screen.
@@ -1245,6 +1248,8 @@ public final class SessionActivity extends Activity
     @Override
     protected void onPause() {
         KeyboardCaptureService.deactivate(this);
+        SystemKeyboardCapture.apply(this, getWindow(), false);
+        if (presentation != null) SystemKeyboardCapture.apply(this, presentation.getWindow(), false);
         super.onPause();
         savePreview();
     }
