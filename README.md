@@ -143,6 +143,6 @@ git push origin refs/tags/v11-b1
 
 The Android app and add-ons keep version name `11` and use version codes
 `110001`, `110002`, and so on. New base versions reserve 10,000 codes each.
-Publish the resulting GitHub release draft as Latest to enable update detection.
+After all assets upload, the workflow publishes the release as Latest for update detection.
 The original v11 app only understands legacy tags. Install the first build with
 the new updater manually to receive subsequent tagged builds automatically.

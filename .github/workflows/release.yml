@@ -332,3 +332,16 @@ jobs:
               data: require('fs').readFileSync(name),
               name: name,
             })
+      - name: Publish release
+        if: github.event_name != 'workflow_dispatch'
+        uses: actions/github-script@v9
+        with:
+          retries: 3
+          script: |
+            await github.rest.repos.updateRelease({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              release_id: ${{ toJSON(steps.create-release.outputs.id) }},
+              draft: false,
+              make_latest: 'true',
+            })
