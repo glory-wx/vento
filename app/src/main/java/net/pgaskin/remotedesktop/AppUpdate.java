@@ -13,7 +13,12 @@ import javax.net.ssl.HttpsURLConnection;
 
 final class AppUpdate {
     private static final String[] SOURCES = {
-        "https://gh-proxy.com/", "https://ghproxy.net/", "https://ghfile.geekertao.top/", ""
+        "https://gh.yc.dotx.online/",
+        "https://v6.gh-proxy.com/",
+        "https://gh-proxy.com/",
+        "https://edgeone.gh-proxy.com/",
+        "https://ghproxy.net/",
+        ""
     };
     private static final String RELEASES = "https://github.com/jjundot/vento/releases/";
     final String tag;

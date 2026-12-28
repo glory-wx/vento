@@ -26,8 +26,13 @@ public final class AppUpdateTest {
             return source;
         });
         assertEquals("GitHub", result);
-        assertEquals(List.of("https://gh-proxy.com/", "https://ghproxy.net/",
-                "https://ghfile.geekertao.top/", ""), tried);
+        assertEquals(List.of(
+                "https://gh.yc.dotx.online/",
+                "https://v6.gh-proxy.com/",
+                "https://gh-proxy.com/",
+                "https://edgeone.gh-proxy.com/",
+                "https://ghproxy.net/",
+                ""), tried);
     }
 
     @Test public void cancellationStopsRetries() {
