@@ -225,6 +225,19 @@ public final class SettingsActivity extends AppCompatToolbarActivity {
                     () -> a.open(SECTION_GENERAL)));
             screen.addPreference(link(R.string.settings_input, R.string.settings_input_summary,
                     () -> a.open(SECTION_INPUT)));
+            final SwitchPreferenceCompat systemCapture = new SwitchPreferenceCompat(requireContext());
+            systemCapture.setPersistent(false);
+            systemCapture.setTitle(R.string.system_keyboard_capture_title);
+            systemCapture.setSummary(SystemKeyboardCapture.supported()
+                    ? R.string.system_keyboard_capture_summary : R.string.system_keyboard_capture_unavailable);
+            systemCapture.setEnabled(SystemKeyboardCapture.supported());
+            systemCapture.setChecked(SystemKeyboardCapture.enabled(requireContext()));
+            systemCapture.setOnPreferenceChangeListener((preference, value) -> {
+                requireContext().getSharedPreferences("keyboard_capture", Context.MODE_PRIVATE)
+                        .edit().putBoolean("enabled", (Boolean) value).apply();
+                return true;
+            });
+            screen.addPreference(systemCapture);
             screen.addPreference(link(R.string.keyboard_capture_title,
                     R.string.keyboard_capture_description,
                     () -> startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))));
