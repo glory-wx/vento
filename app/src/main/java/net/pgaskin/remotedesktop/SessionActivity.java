@@ -430,6 +430,7 @@ public final class SessionActivity extends Activity
                         | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
             }
             presentation.show();
+            SystemKeyboardCapture.apply(this, presentation.getWindow(), true);
             if (phoneSoftInputMode < 0) {
                 phoneSoftInputMode = getWindow().getAttributes().softInputMode;
             }
@@ -598,6 +599,21 @@ public final class SessionActivity extends Activity
         return super.dispatchKeyEvent(ev);
     }
 
+    /** Only the focused desktop accepts filtered keys; sheets and IME keep theirs. */
+    void releaseCapturedKeys() {
+        if (view != null) view.releaseHardwareKeys();
+    }
+
+    boolean captureHardwareKey(KeyEvent event) {
+        // Let native capture handle its own Escape escape gesture and delivery.
+        if (SystemKeyboardCapture.supported() && SystemKeyboardCapture.enabled(this)) return false;
+        if (view == null || locked() || isInPictureInPictureMode()) return false;
+        final boolean desktopFocused = view.hasWindowFocus() && view.isFocused();
+        final boolean controllerFocused = capture != null
+                && capture.hasWindowFocus() && capture.isFocused();
+        return (desktopFocused || controllerFocused) && view.dispatchKeyEvent(event);
+    }
+
     /**
      * Replug debounce: a monitor being plugged in flaps through added /
      * changed events while its mode settles, and building a Presentation
@@ -746,6 +762,9 @@ public final class SessionActivity extends Activity
     @Override
     protected void onResume() {
         super.onResume();
+        KeyboardCaptureService.activate(this);
+        SystemKeyboardCapture.apply(this, getWindow(), true);
+        if (presentation != null) SystemKeyboardCapture.apply(this, presentation.getWindow(), true);
         refreshSettings();
         if (capture != null) {
             // The capture setting may have changed on the settings screen.
@@ -1127,6 +1146,9 @@ public final class SessionActivity extends Activity
      */
     @Override
     protected void onPause() {
+        KeyboardCaptureService.deactivate(this);
+        SystemKeyboardCapture.apply(this, getWindow(), false);
+        if (presentation != null) SystemKeyboardCapture.apply(this, presentation.getWindow(), false);
         super.onPause();
         savePreview();
     }
