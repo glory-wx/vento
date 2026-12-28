@@ -1,0 +1,55 @@
+name: Keyboard capture Release APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - run: yes | ${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager --licenses; ${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager 'ndk;28.2.13676358' 'build-tools;36.0.0'
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build
+      - run: ./patch.sh -n
+      - run: ./gradlew :backends:fetchCryptoSources
+      - run: rustup toolchain install
+      - run: cargo install cargo-ndk@4.1.2
+      - run: ./gradlew :app:assembleRelease
+      - name: Sign and verify release APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.VENTO_RELEASE_KEYSTORE }}
+          KEYSTORE_PASSWORD: ${{ secrets.VENTO_RELEASE_STORE_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          keystore="$RUNNER_TEMP/vento-release.p12"
+          trap 'rm -f "$keystore"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          mkdir -p build/release-delivery
+          apk=build/release-delivery/Vento-v10-keyboard-capture-release.apk
+          "$tools/apksigner" sign --ks "$keystore" --ks-type PKCS12 --ks-key-alias vento-release --ks-pass env:KEYSTORE_PASSWORD --v1-signing-enabled false --alignment-preserved --out "$apk" app/build/outputs/apk/release/app-release-unsigned.apk
+          "$tools/apksigner" verify --verbose --print-certs "$apk" | tee build/release-delivery/signature-verification.txt
+          "$tools/aapt" dump badging "$apk" > build/release-delivery/package-info.txt
+          if grep -q 'application-debuggable' build/release-delivery/package-info.txt; then
+            echo 'Release APK must not be debuggable' >&2
+            exit 1
+          fi
+          "$tools/aapt" dump permissions "$apk" | grep -F android.permission.CAPTURE_KEYBOARD
+          cd build/release-delivery
+          sha256sum Vento-v10-keyboard-capture-release.apk > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vento-keyboard-release
+          path: build/release-delivery/
+          if-no-files-found: error
