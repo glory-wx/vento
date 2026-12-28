@@ -201,11 +201,14 @@ final class Plugins {
         } catch (PackageManager.NameNotFoundException e) {
             return null; // uninstalled while the cards were being built
         }
-        if (template == null || !template.startsWith("https://")
-                || !template.contains(Backends.PLUGIN_UPDATE_VERSION)) {
+        if (template == null || !template.startsWith("https://")) {
             return null;
         }
-        return template.replace(Backends.PLUGIN_UPDATE_VERSION, Long.toString(version));
+        if (template.contains("{releaseTag}")) {
+            return template.replace("{releaseTag}", BuildConfig.RELEASE_TAG);
+        }
+        return template.contains(Backends.PLUGIN_UPDATE_VERSION)
+                ? template.replace(Backends.PLUGIN_UPDATE_VERSION, Long.toString(version)) : null;
     }
 
     /**

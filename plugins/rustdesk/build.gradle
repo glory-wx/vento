@@ -28,14 +28,15 @@ android {
         // loaded: the interface between the two is a set of Java interfaces
         // with no stability guarantee between releases, so they ship together.
         versionCode 11
+        if (providers.gradleProperty("releaseVersionCode").isPresent()) {
+            versionCode providers.gradleProperty("releaseVersionCode").get().toInteger()
+        }
         versionName "11"
 
         // Where to find the build of this add-on for another version of the
         // app, and the certificate that file is signed with: meta-data in this
         // APK's manifest, since the app reads it from a package whose dex it
-        // has refused to load. `{versionCode}` is the app's, filled in by the
-        // app: the release tag is `v<versionCode>` because the release workflow
-        // refuses to publish a release where the two differ.
+        // has refused to load. `{releaseTag}` is filled in by the app.
         //
         // The fingerprint is the release keystore's certificate, as `apksigner
         // verify --print-certs` prints it. It is here rather than passed in by
@@ -45,7 +46,7 @@ android {
         // what makes the claim trustworthy: the installer refuses a file signed
         // with any other key.
         manifestPlaceholders = [
-                updateUrl      : 'https://github.com/pgaskin/vento/releases/download/v{versionCode}/vento-rustdesk.apk',
+                updateUrl      : 'https://github.com/jjundot/vento/releases/download/{releaseTag}/vento-rustdesk.apk',
                 updateSignature: '08d46917a818ad0c479733b458acb7488a4cc39f0a5a20ccc6a39181b2fb8f55',
         ]
 

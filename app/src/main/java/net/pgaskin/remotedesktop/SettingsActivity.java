@@ -228,8 +228,6 @@ public final class SettingsActivity extends AppCompatToolbarActivity {
             final SwitchPreferenceCompat systemCapture = new SwitchPreferenceCompat(requireContext());
             systemCapture.setPersistent(false);
             systemCapture.setTitle(R.string.system_keyboard_capture_title);
-            systemCapture.setSummary(SystemKeyboardCapture.supported()
-                    ? R.string.system_keyboard_capture_summary : R.string.system_keyboard_capture_unavailable);
             systemCapture.setEnabled(SystemKeyboardCapture.supported());
             systemCapture.setChecked(SystemKeyboardCapture.enabled(requireContext()));
             systemCapture.setOnPreferenceChangeListener((preference, value) -> {
@@ -239,7 +237,7 @@ public final class SettingsActivity extends AppCompatToolbarActivity {
             });
             screen.addPreference(systemCapture);
             screen.addPreference(link(R.string.keyboard_capture_title,
-                    R.string.keyboard_capture_description,
+                    0,
                     () -> startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))));
             screen.addPreference(heading(R.string.settings_group_backends));
             for (String id : Backends.ids()) {
@@ -330,7 +328,7 @@ public final class SettingsActivity extends AppCompatToolbarActivity {
         private Preference version() {
             final Preference p = new Preference(requireContext());
             p.setTitle(R.string.settings_version);
-            p.setSummary(BuildConfig.VERSION_NAME);
+            p.setSummary(BuildConfig.RELEASE_TAG);
             p.setIconSpaceReserved(false);
             p.setSingleLineTitle(false);
             p.setPersistent(false);

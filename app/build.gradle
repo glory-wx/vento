@@ -37,7 +37,12 @@ android {
         minSdk 31
         targetSdk 36
         versionCode 11
+        if (providers.gradleProperty("releaseVersionCode").isPresent()) {
+            versionCode providers.gradleProperty("releaseVersionCode").get().toInteger()
+        }
         versionName "11"
+        buildConfigField 'String', 'RELEASE_TAG',
+                '"' + providers.gradleProperty('releaseTag').getOrElse("v" + versionName) + '"'
 
         // Decides what ships: packaging drops any ABI a module supplies and
         // this does not name, so it must be a subset of every backend's ABIs.

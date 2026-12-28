@@ -127,3 +127,22 @@ Claude was also very helpful for exhaustively testing things like keyboard input
 Claude also made it feasible to implement a linux client (there's a LOT of build logic which needed to be added, and there's a lot of x11/wayland boilerplate too, along with a few more layers of abstraction/bindings over the backends).
 
 This README (and the ones in the other folders) is entirely hand-written by me. Almost all user-facing text in the app is also hand-written.
+
+### Building a release
+
+Push an annotated tag on a commit already on the repository's default branch to
+start the Release workflow. For an additional build of version 11, use
+`v11-b1`, then `v11-b2`. The number after `-b` must increase for each new
+build of that version. To retry a failed workflow for the same commit, rerun the
+workflow with the existing tag.
+
+```sh
+git tag -a v11-b1 -m 'Vento v11 build 1'
+git push origin refs/tags/v11-b1
+```
+
+The Android app and add-ons keep version name `11` and use version codes
+`110001`, `110002`, and so on. New base versions reserve 10,000 codes each.
+Publish the resulting GitHub release draft as Latest to enable update detection.
+The original v11 app only understands legacy tags. Install the first build with
+the new updater manually to receive subsequent tagged builds automatically.

@@ -1,8 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="system_keyboard_capture_title">禁用手机系统快捷键</string>
-    <string name="system_keyboard_capture_summary">一键开启远程会话的快捷键捕获，离开 Vento 窗口后恢复。Android 强制保留的按键和组合键除外；长按 Esc 可退出捕获。</string>
-    <string name="system_keyboard_capture_unavailable">此系统未提供原生键盘捕获接口，可尝试下方无障碍兼容方案。</string>
-    <string name="keyboard_capture_title">快捷键捕获（无障碍兼容方案）</string>
-    <string name="keyboard_capture_description">在 Android 无障碍设置中启用此服务，将外接键盘快捷键发送到当前远程桌面。不读取屏幕内容。手机导航及音量键保留，厂商保留快捷键可能无法捕获。支持原生捕获时无需启用此服务。</string>
-</resources>

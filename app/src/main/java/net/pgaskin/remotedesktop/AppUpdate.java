@@ -24,11 +24,24 @@ final class AppUpdate {
     final String tag;
     final long code;
 
+    final String versionName;
+
     AppUpdate(String tag, long code) throws IOException {
-        if (!tag.matches("v[1-9][0-9]{0,9}") || !tag.equals("v" + code) || code > Integer.MAX_VALUE)
-            throw new IOException("版本信息无效");
+        if (code != codeForTag(tag)) throw new IOException("Version code does not match tag");
         this.tag = tag;
         this.code = code;
+        this.versionName = tag.substring(1).split("-", 2)[0];
+    }
+
+    static long codeForTag(String tag) throws IOException {
+        if (!tag.matches("v[1-9][0-9]{0,5}(-b[1-9][0-9]{0,3})?"))
+            throw new IOException("Invalid release tag");
+        String[] parts = tag.substring(1).split("-b", 2);
+        long version = Long.parseLong(parts[0]);
+        long code = version <= 11 && parts.length == 1 ? version
+                : version * 10000 + (parts.length == 2 ? Long.parseLong(parts[1]) : 0);
+        if (code > 2100000000L) throw new IOException("Version code exceeds Android limit");
+        return code;
     }
 
     interface Progress { void show(String text); }
@@ -107,7 +120,7 @@ final class AppUpdate {
             org.json.JSONArray assets = release.getJSONArray("assets");
             for (int i = 0; i < assets.length(); i++) {
                 if ("Vento.apk".equals(assets.getJSONObject(i).getString("name")))
-                    return new AppUpdate(tag, Long.parseLong(tag.substring(1)));
+                    return new AppUpdate(tag, codeForTag(tag));
             }
             throw new IOException("Missing Vento.apk");
         });
@@ -152,7 +165,7 @@ final class AppUpdate {
                         apk.signingInfo.getApkContentsSigners())
                 || apk.getLongVersionCode() != code
                 || code <= current.getLongVersionCode()
-                || !tag.substring(1).equals(apk.versionName))
+                || !versionName.equals(apk.versionName))
             throw new IOException("安装包身份或版本不匹配");
     }
 }

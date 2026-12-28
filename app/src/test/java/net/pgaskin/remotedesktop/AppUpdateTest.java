@@ -18,6 +18,15 @@ public final class AppUpdateTest {
         assertThrows(IOException.class, () -> new AppUpdate("v2147483648", 2147483648L));
     }
 
+    @Test public void ordersBuildsWithinAndAcrossVersions() throws Exception {
+        assertEquals("11", new AppUpdate("v11-b1", 110001).versionName);
+        assertEquals(110002L, AppUpdate.codeForTag("v11-b2"));
+        assertEquals(120000L, AppUpdate.codeForTag("v12"));
+        assertEquals(120001L, AppUpdate.codeForTag("v12-b1"));
+        assertThrows(IOException.class, () -> new AppUpdate("v11-b2", 110001));
+        assertThrows(IOException.class, () -> AppUpdate.codeForTag("v11-b0002"));
+    }
+
     @Test public void retriesMirrorsBeforeDirectDownload() throws Exception {
         List<String> tried = new ArrayList<>();
         String result = AppUpdate.firstAvailable((prefix, source) -> {

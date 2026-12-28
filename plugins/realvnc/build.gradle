@@ -22,14 +22,15 @@ android {
         // loaded: the `:backends` interfaces the two share have no stability
         // guarantee across releases, so they ship together.
         versionCode 11
+        if (providers.gradleProperty("releaseVersionCode").isPresent()) {
+            versionCode providers.gradleProperty("releaseVersionCode").get().toInteger()
+        }
         versionName "11"
 
         // Where the build of this add-on for another version of the app is, and
         // the key the file there is signed with: meta-data in this APK's
         // manifest, since the app reads it from a package whose dex it has
-        // refused to load. `{versionCode}` is the app's own, filled in by the
-        // app: the release tag is `v<versionCode>` because the release workflow
-        // refuses to publish a release where the two differ.
+        // refused to load. `{releaseTag}` is filled in by the app.
         //
         // The fingerprint is the release keystore's certificate, as `apksigner
         // verify --print-certs` prints it. It is here rather than passed in by
@@ -39,7 +40,7 @@ android {
         // makes the claim meaningful: the installer refuses a file signed with
         // another key.
         manifestPlaceholders = [
-                updateUrl      : 'https://github.com/pgaskin/vento/releases/download/v{versionCode}/vento-rvnc.apk',
+                updateUrl      : 'https://github.com/jjundot/vento/releases/download/{releaseTag}/vento-rvnc.apk',
                 updateSignature: '08d46917a818ad0c479733b458acb7488a4cc39f0a5a20ccc6a39181b2fb8f55',
         ]
 
