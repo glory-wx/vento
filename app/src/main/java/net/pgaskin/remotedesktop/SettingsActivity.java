@@ -225,6 +225,9 @@ public final class SettingsActivity extends AppCompatToolbarActivity {
                     () -> a.open(SECTION_GENERAL)));
             screen.addPreference(link(R.string.settings_input, R.string.settings_input_summary,
                     () -> a.open(SECTION_INPUT)));
+            screen.addPreference(link(R.string.keyboard_capture_title,
+                    R.string.keyboard_capture_description,
+                    () -> startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))));
             screen.addPreference(heading(R.string.settings_group_backends));
             for (String id : Backends.ids()) {
                 // A backend that still needs setup opens its setup instead of
