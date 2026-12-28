@@ -21,6 +21,8 @@ import android.content.Intent;
 import android.hardware.display.DisplayManager;
 import android.view.Display;
 import android.net.Uri;
+import android.net.wifi.WifiManager;
+import android.os.PowerManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -111,6 +113,9 @@ public final class SessionActivity extends Activity
      */
     private Session session;
     private SessionView view;
+
+    /** Whether this window is visible, for a session that starts after it is. */
+    private boolean started;
 
     /**
      * The desktop on an external display, when this activity is on the
@@ -623,6 +628,88 @@ public final class SessionActivity extends Activity
      * a display still not ready reschedules itself from there.
      */
     private final Handler displayHandler = new Handler(Looper.getMainLooper());
+
+    /**
+     * Phone-screen background keep-alive cap: ten continuous minutes away
+     * is no longer a quick app switch, so pause output and arm the session
+     * timeout to save battery. Secondary display is exempt (the desktop
+     * is on the monitor, in use). Cancelled on return (onStart).
+     */
+    private final Runnable backgroundPause = () -> {
+        if (presentation == null && session != null && !session.isClosed()
+                && !started) {
+            Log.i(TAG, "background keep-alive cap reached; pausing output");
+            session.backend().focus(false);
+            session.onScreen(false);
+            releaseKeepAliveLocks();
+        }
+    };
+    /**
+     * CPU/WiFi locks held only while background keep-alive is running.
+     * The foreground service keeps the process resident, but some ROMs
+     * (vivo measured) still freeze CPU scheduling / WiFi power-save a
+     * minute or so after the screen leaves, stalling RDP heartbeat and
+     * killing the transport. PARTIAL_WAKE_LOCK + low-latency WifiLock
+     * prevent that. Held by the activity, not SessionService: only the
+     * activity knows foreground/background and the 10-minute cap, and
+     * the service is shared across sessions. Released on return
+     * (onStart / leaving PiP), at the cap, when keep-alive does not
+     * apply (lock/finishing), and onDestroy. Reference-counting off:
+     * acquire/release are paired by the held flags.
+     */
+    private PowerManager.WakeLock wakeLock;
+    private WifiManager.WifiLock wifiLock;
+
+    private void acquireKeepAliveLocks() {
+        try {
+            if (wakeLock == null) {
+                final PowerManager pm = getSystemService(PowerManager.class);
+                if (pm != null) {
+                    wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,
+                            "vento:background-keepalive");
+                    wakeLock.setReferenceCounted(false);
+                }
+            }
+            if (wakeLock != null && !wakeLock.isHeld()) {
+                wakeLock.acquire();
+            }
+        } catch (RuntimeException e) {
+            Log.w(TAG, "wake lock refused", e);
+        }
+        try {
+            if (wifiLock == null) {
+                final WifiManager wm = (WifiManager) getApplicationContext()
+                        .getSystemService(Context.WIFI_SERVICE);
+                if (wm != null) {
+                    wifiLock = wm.createWifiLock(
+                            WifiManager.WIFI_MODE_FULL_LOW_LATENCY,
+                            "vento:background-keepalive");
+                    wifiLock.setReferenceCounted(false);
+                }
+            }
+            if (wifiLock != null && !wifiLock.isHeld()) {
+                wifiLock.acquire();
+            }
+        } catch (RuntimeException e) {
+            Log.w(TAG, "wifi lock refused", e);
+        }
+    }
+
+    private void releaseKeepAliveLocks() {
+        try {
+            if (wakeLock != null && wakeLock.isHeld()) {
+                wakeLock.release();
+            }
+        } catch (RuntimeException ignored) {
+        }
+        try {
+            if (wifiLock != null && wifiLock.isHeld()) {
+                wifiLock.release();
+            }
+        } catch (RuntimeException ignored) {
+        }
+    }
+
     private final Runnable maybeHost = this::maybeHostOnExternalDisplay;
 
     private void scheduleMaybeHost() {
@@ -735,6 +822,7 @@ public final class SessionActivity extends Activity
             Configuration newConfig) {
         super.onPictureInPictureModeChanged(inPip, newConfig);
         if (inPip) {
+            acquireKeepAliveLocks();
             // Input belongs to whatever app is now in front: release
             // everything held at the far end, as onStop would. Pointer
             // capture ends with the window focus; syncCapture on return
@@ -745,9 +833,12 @@ public final class SessionActivity extends Activity
             if (session != null && AppSettings.releaseKeys(this)) {
                 session.backend().releaseAllKeys();
             }
-        } else if (capture != null) {
-            capture.requestFocus();
-            capture.syncCapture();
+        } else {
+            releaseKeepAliveLocks();
+            if (capture != null) {
+                capture.requestFocus();
+                capture.syncCapture();
+            }
         }
         Log.i(TAG, "picture-in-picture " + (inPip ? "entered" : "left")
                 + "; presentation " + (presentation != null));
@@ -1023,9 +1114,6 @@ public final class SessionActivity extends Activity
         }
     }
 
-    /** Whether this window is visible, for a session that starts after it is. */
-    private boolean started;
-
     /** The display listener outlives onStop in secondary-display keep-alive. */
     private boolean displayListenerRegistered;
 
@@ -1033,6 +1121,8 @@ public final class SessionActivity extends Activity
     protected void onStart() {
         super.onStart();
         started = true;
+        displayHandler.removeCallbacks(backgroundPause);
+        releaseKeepAliveLocks();
         final DisplayManager dm = getSystemService(DisplayManager.class);
         if (dm != null && !displayListenerRegistered) {
             dm.registerDisplayListener(displayListener, null);
@@ -1101,8 +1191,14 @@ public final class SessionActivity extends Activity
         // the monitor and pauses output, so the remote desktop is not
         // left showing to whoever walks past; unlocking resumes it.
         // Finishing likewise pauses as before.
-        final boolean keepAlive = presentation != null && !isFinishing()
-                && !locked();
+        // Phone-screen sessions keep alive too: pausing the backend
+        // (focus(false)) stalls RDP heartbeat/read, and the transport is
+        // declared dead after about a minute in the background, forcing a
+        // reconnect on return. The foreground service already keeps the
+        // process resident; keeping output live costs some battery while
+        // away, which beats losing the session.
+        final boolean keepAlive = !isFinishing() && !locked()
+                && session != null && !session.isClosed();
         if (!keepAlive) {
             // No pending replug host either: onStart rescans on return.
             // (Keep-alive keeps both, so a replug while away re-hosts.)
@@ -1126,9 +1222,16 @@ public final class SessionActivity extends Activity
             if (!keepAlive) {
                 session.backend().focus(false);
                 session.onScreen(false);
+                releaseKeepAliveLocks();
             } else {
-                Log.i(TAG, "stopped with desktop on monitor; output kept "
-                        + "live for secondary display");
+                acquireKeepAliveLocks();
+                Log.i(TAG, "stopped; output kept live ("
+                        + (presentation != null ? "secondary display"
+                                : "phone background, 10 min cap") + ")");
+                if (presentation == null) {
+                    displayHandler.removeCallbacks(backgroundPause);
+                    displayHandler.postDelayed(backgroundPause, 10 * 60 * 1000L);
+                }
             }
         }
         // The panel polls the connection once a second while it is open; stop
@@ -1176,7 +1279,9 @@ public final class SessionActivity extends Activity
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        releaseKeepAliveLocks();
         displayHandler.removeCallbacks(maybeHost);
+        displayHandler.removeCallbacks(backgroundPause);
         if (displayListenerRegistered) {
             final DisplayManager dm = getSystemService(DisplayManager.class);
             if (dm != null) {

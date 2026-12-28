@@ -41,6 +41,15 @@ public final class Config {
      */
     public long clickHoldMs = 250;
     public float flickMinDistPx = 2.0f; // between the last two positions, to glide at all
+    /**
+     * A single finger held still this long on the desktop is a right click:
+     * RIGHT goes down when it fires and up when the finger lifts, so holding
+     * and then moving is a right-drag. The original has no such gesture (a
+     * long hold there is just a slow left tap on release), so this is 0 in
+     * the faithful preset and on in the improved one. Movement past the drag
+     * threshold or a second finger before it fires cancels it.
+     */
+    public long longPressRightClickMs; // 0 disables
 
     // ---- bump scroll (edge auto-repeat during a tap-then-drag) -------------
 
@@ -227,6 +236,11 @@ public final class Config {
     public float toolbarButtonPx;
     public float toolbarGripPx;
     public float toolbarDragSlopPx;   // movement that turns a button press into a drag
+    /** The collapsed toolbar's handle on the left edge: a sliver, not a button. */
+    public float toolbarHandleWidthPx;
+    public float toolbarHandleHeightPx;
+    /** How long an expanded toolbar stays up with nothing touching it. */
+    public long toolbarAutoHideMs = 4000;
 
     // ---- momentum ----------------------------------------------------------
 
@@ -293,6 +307,7 @@ public final class Config {
     public boolean mouseCapture = true;
     public float mouseSpeed = 2.5f;     // 1.0 is the pointer profile the phone already applied
     public float mouseWheelStep = 0.5f; // detents per click (gearing; lower is faster); not wheelStepPx, which is finger travel
+    public float floatingMouseSpeed = 1.6f; // body drag travel to body+cursor travel
     /** Remote cursor size multiplier: 0.75 small, 1 normal (32 px), 1.5 large. */
     public float cursorScale = 1.0f;
 
@@ -328,6 +343,8 @@ public final class Config {
         this.toolbarButtonPx = dp(44);
         this.toolbarGripPx = dp(24);
         this.toolbarDragSlopPx = dp(8);
+        this.toolbarHandleWidthPx = dp(12);
+        this.toolbarHandleHeightPx = dp(64);
         this.keyboardFlingMinPx = dp(0.3f);
         this.keyboardFlingStopPx = dp(0.02f);
     }
@@ -345,6 +362,7 @@ public final class Config {
         moveCountLimit = o.moveCountLimit;
         tapMaxDurationMs = o.tapMaxDurationMs;
         clickHoldMs = o.clickHoldMs;
+        longPressRightClickMs = o.longPressRightClickMs;
         flickMinDistPx = o.flickMinDistPx;
         bumpScrollEnabled = o.bumpScrollEnabled;
         bumpBorderPx = o.bumpBorderPx;
@@ -394,6 +412,9 @@ public final class Config {
         toolbarButtonPx = o.toolbarButtonPx;
         toolbarGripPx = o.toolbarGripPx;
         toolbarDragSlopPx = o.toolbarDragSlopPx;
+        toolbarHandleWidthPx = o.toolbarHandleWidthPx;
+        toolbarHandleHeightPx = o.toolbarHandleHeightPx;
+        toolbarAutoHideMs = o.toolbarAutoHideMs;
         keyboardFlingTickMs = o.keyboardFlingTickMs;
         keyboardFlingDecay = o.keyboardFlingDecay;
         keyboardFlingMinPx = o.keyboardFlingMinPx;
@@ -431,6 +452,7 @@ public final class Config {
         mouseCapture = o.mouseCapture;
         mouseSpeed = o.mouseSpeed;
         mouseWheelStep = o.mouseWheelStep;
+        floatingMouseSpeed = o.floatingMouseSpeed;
         cursorScale = o.cursorScale;
     }
 
@@ -458,6 +480,7 @@ public final class Config {
         c.moveCountTest = false;
         c.tapPathThresholdPx = c.dp(24);
         c.tapMaxDurationMs = 0;
+        c.longPressRightClickMs = 500;
         c.bumpStopOutsideBorder = true;
         c.accelDrainHistory = true; // still the original curve; toggle separately
         c.accelAdaptive = true;

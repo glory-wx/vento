@@ -1,0 +1,574 @@
+// SPDX-FileCopyrightText: 2026 Patrick Gaskin
+// SPDX-License-Identifier: MIT
+
+package net.pgaskin.remotedesktop.control.input;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * A complete QWERTY keyboard drawn by the client, sending keysyms straight
+ * to the far end. It exists because a phone IME cannot be made to do that:
+ * {@code TYPE_NULL} asks it for key events, and some IMEs (Sogou on vivo,
+ * verified by the user) compose anyway, so pinyin never reaches the remote
+ * machine's own input method. Here every letter is a key press at the far
+ * end, and composition and candidate selection happen there.
+ *
+ * <p>Keys are {@link ExtensionKeyboard.Key}s and modifiers behave as they do
+ * there — tap arms one-shot, long-press or double-tap locks, held down at
+ * the far end meanwhile — so chords work the same way, and the sink is the
+ * same {@link KeySink} path. Unlike the extension row this claims several
+ * fingers at once: holding Shift with one and tapping a letter with another
+ * is ordinary typing, and a modifier held by touch is held only while the
+ * finger is down unless it was armed/locked by a tap.
+ *
+ * <p>Split layout, after Sogou's thumb keyboard: left and right halves
+ * with a gap in the middle for two thumbs, translucent so the desktop
+ * shows through. Swiping up off a key sends its small-print character
+ * (digits over the top letter row, symbols elsewhere); a plain tap sends
+ * the key itself.
+ *
+ * <p>Geometry is in surface pixels with the same touch-scale mapping as
+ * {@link FloatingMouse}: in a secondary-display session the keyboard is
+ * drawn on the phone while touches arrive scaled into the desktop view.
+ * The model draws nothing; the view paints {@link #keys()}.
+ */
+public final class FullKeyboard implements TouchRouter.Claim {
+
+    public interface Listener {
+        void fullKeyboardChanged();
+
+        default void keyFeedback(ExtensionKeyboard.Feedback what) {
+        }
+    }
+
+    public record Bounds(ExtensionKeyboard.Key key, float left, float top,
+                         float right, float bottom, String swipeLabel) {
+        public boolean contains(float x, float y) {
+            return x >= left && x < right && y >= top && y < bottom;
+        }
+
+        public float width() {
+            return right - left;
+        }
+
+        public float height() {
+            return bottom - top;
+        }
+
+        public float centreX() {
+            return (left + right) / 2.0f;
+        }
+
+        public float centreY() {
+            return (top + bottom) / 2.0f;
+        }
+    }
+
+    /** One key in a half-row: width in letter units, plus its swipe-up key. */
+    private record Spec(ExtensionKeyboard.Key key, float units,
+                        String swipeLabel, int swipeKeysym) {
+    }
+
+    /** A row split into left and right halves with a thumb gap between. */
+    private record Row(List<Spec> left, List<Spec> right) {
+    }
+
+    private final Config cfg;
+    private final KeySink sink;
+    private final Scheduler scheduler;
+    private Listener listener;
+
+    private final List<Row> rows = layout();
+    private final List<Spec> allSpecs = new ArrayList<>();
+    private final List<ExtensionKeyboard.Key> all = new ArrayList<>();
+    private ExtensionKeyboard.Sticky[] state;
+
+    private int surfaceW, surfaceH;
+    private float touchScaleX = 1f, touchScaleY = 1f;
+    private boolean visible;
+
+    // Claimed pointers, each on a key. Several at once is the point.
+    private final int[] ptrId = new int[TouchFrame.MAX_POINTERS];
+    private final ExtensionKeyboard.Key[] ptrKey =
+            new ExtensionKeyboard.Key[TouchFrame.MAX_POINTERS];
+    private final long[] ptrDownT = new long[TouchFrame.MAX_POINTERS];
+    private final boolean[] ptrConsumed = new boolean[TouchFrame.MAX_POINTERS];
+    private final boolean[] ptrUsed = new boolean[TouchFrame.MAX_POINTERS]; // a key fired while held
+    private final float[] ptrDownX = new float[TouchFrame.MAX_POINTERS];
+    private final float[] ptrDownY = new float[TouchFrame.MAX_POINTERS];
+    private final boolean[] ptrSwiped = new boolean[TouchFrame.MAX_POINTERS];
+    private int ptrCount;
+
+    private ExtensionKeyboard.Key lastTapKey;
+    private long lastTapTime;
+
+    private final Runnable longPress = this::onLongPress;
+    private ExtensionKeyboard.Key longPressKey;
+    private int longPressPtr = Integer.MIN_VALUE;
+
+    private final Runnable repeat = new Runnable() {
+        @Override
+        public void run() {
+            if (longPressKey == null || !longPressKey.repeats()) {
+                return;
+            }
+            fire(longPressKey);
+            feedback(ExtensionKeyboard.Feedback.REPEAT);
+            scheduler.postDelayed(this, cfg.keyRepeatMs);
+        }
+    };
+
+    public FullKeyboard(Config cfg, KeySink sink, Scheduler scheduler) {
+        this.cfg = cfg;
+        this.sink = sink;
+        this.scheduler = scheduler;
+        for (Row row : rows) {
+            for (Spec s : row.left()) {
+                all.add(s.key());
+                allSpecs.add(s);
+            }
+            for (Spec s : row.right()) {
+                all.add(s.key());
+                allSpecs.add(s);
+            }
+        }
+        state = new ExtensionKeyboard.Sticky[all.size()];
+        java.util.Arrays.fill(state, ExtensionKeyboard.Sticky.OFF);
+    }
+
+    public void setListener(Listener l) {
+        this.listener = l;
+    }
+
+    public void setSurfaceSize(int w, int h, float touchScaleX, float touchScaleY) {
+        if (w == surfaceW && h == surfaceH
+                && touchScaleX == this.touchScaleX && touchScaleY == this.touchScaleY) {
+            return;
+        }
+        surfaceW = w;
+        surfaceH = h;
+        this.touchScaleX = touchScaleX <= 0 ? 1f : touchScaleX;
+        this.touchScaleY = touchScaleY <= 0 ? 1f : touchScaleY;
+        changed();
+    }
+
+    public boolean visible() {
+        return visible;
+    }
+
+    public void toggle() {
+        setVisible(!visible);
+    }
+
+    /** Hiding releases every modifier: a hidden one must never eat a key. */
+    public void setVisible(boolean v) {
+        if (visible == v) {
+            return;
+        }
+        visible = v;
+        if (!visible) {
+            releaseAll();
+        }
+        changed();
+    }
+
+    /** How tall the keyboard is on the surface; 0 while hidden. */
+    public float heightPx() {
+        return visible ? rows.size() * rowHeight() : 0;
+    }
+
+    public float topPx() {
+        return surfaceH - heightPx();
+    }
+
+    private float rowHeight() {
+        return cfg.dp(54);
+    }
+
+    public ExtensionKeyboard.Sticky sticky(ExtensionKeyboard.Key k) {
+        final int i = all.indexOf(k);
+        return i < 0 ? ExtensionKeyboard.Sticky.OFF : state[i];
+    }
+
+    public boolean pressed(ExtensionKeyboard.Key k) {
+        for (int i = 0; i < ptrCount; i++) {
+            if (ptrKey[i] == k) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** The centre thumb gap, in surface pixels. */
+    public float gapPx() {
+        return Math.max(cfg.dp(24), Math.min(surfaceW * 0.16f, cfg.dp(260)));
+    }
+
+    /** The laid-out keys, bottom-anchored, split around the thumb gap. */
+    public List<Bounds> keys() {
+        final List<Bounds> out = new ArrayList<>();
+        if (surfaceW <= 0 || surfaceH <= 0) {
+            return out;
+        }
+        final float rh = rowHeight();
+        final float gap = gapPx();
+        final float halfW = (surfaceW - gap) / 2f;
+        float top = surfaceH - rows.size() * rh;
+        for (Row row : rows) {
+            layoutHalf(out, row.left(), 0, halfW, top, rh);
+            layoutHalf(out, row.right(), halfW + gap, halfW, top, rh);
+            top += rh;
+        }
+        return out;
+    }
+
+    private void layoutHalf(List<Bounds> out, List<Spec> specs,
+                            float left, float width, float top, float rh) {
+        float units = 0;
+        for (Spec s : specs) {
+            units += s.units();
+        }
+        float x = left;
+        for (Spec s : specs) {
+            final float w = width * s.units() / units;
+            out.add(new Bounds(s.key(), x, top, x + w, top + rh, s.swipeLabel()));
+            x += w;
+        }
+    }
+
+    // ---- TouchRouter.Claim ------------------------------------------------
+
+    @Override
+    public boolean claimTouch(int id, float x, float y, long t) {
+        if (!visible || ptrCount == ptrId.length) {
+            return false;
+        }
+        final float sx = x / touchScaleX, sy = y / touchScaleY;
+        if (sy < topPx()) {
+            return false;
+        }
+        ExtensionKeyboard.Key hit = null;
+        for (Bounds b : keys()) {
+            if (b.contains(sx, sy)) {
+                hit = b.key();
+                break;
+            }
+        }
+        if (hit == null) {
+            return false;
+        }
+        ptrId[ptrCount] = id;
+        ptrKey[ptrCount] = hit;
+        ptrDownT[ptrCount] = t;
+        ptrDownX[ptrCount] = sx;
+        ptrDownY[ptrCount] = sy;
+        ptrSwiped[ptrCount] = false;
+        ptrConsumed[ptrCount] = false;
+        ptrUsed[ptrCount] = false;
+        ptrCount++;
+        if (hit.modifier()) {
+            // Held by touch: down at the far end while the finger is, unless
+            // it was already armed/locked (then the tap toggles it, below).
+            if (sticky(hit) == ExtensionKeyboard.Sticky.OFF) {
+                sink.keyDown(hit.keysym(), keyId(hit));
+            }
+        }
+        longPressKey = hit;
+        longPressPtr = id;
+        scheduler.postDelayed(longPress, cfg.keyLongPressMs);
+        feedback(ExtensionKeyboard.Feedback.PRESS);
+        changed();
+        return true;
+    }
+
+    @Override
+    public void claimMoved(int id, float x, float y, long t) {
+        // A key stays the key it started on; sliding off does not retype.
+        // Sliding up past the threshold arms the swipe-up character, fired
+        // on release; it also cancels long-press/repeat for this finger.
+        final int i = indexOf(id);
+        if (i < 0 || ptrSwiped[i]) {
+            return;
+        }
+        final float dx = x / touchScaleX - ptrDownX[i];
+        final float dy = y / touchScaleY - ptrDownY[i];
+        if (dy < -cfg.dp(24) && Math.abs(dy) > Math.abs(dx)
+                && specOf(ptrKey[i]).swipeKeysym() != 0) {
+            ptrSwiped[i] = true;
+            if (longPressPtr == id) {
+                scheduler.removeCallbacks(longPress);
+                scheduler.removeCallbacks(repeat);
+                longPressKey = null;
+                longPressPtr = Integer.MIN_VALUE;
+            }
+            changed();
+        }
+    }
+
+    /** Whether this key's finger has armed its swipe-up character. */
+    public boolean swiped(ExtensionKeyboard.Key k) {
+        for (int i = 0; i < ptrCount; i++) {
+            if (ptrKey[i] == k && ptrSwiped[i]) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private Spec specOf(ExtensionKeyboard.Key k) {
+        final int i = all.indexOf(k);
+        return i < 0 ? new Spec(k, 1f, null, 0) : allSpecs.get(i);
+    }
+
+    @Override
+    public void claimEnded(int id, float x, float y, long t) {
+        final int i = indexOf(id);
+        if (i < 0) {
+            return;
+        }
+        final ExtensionKeyboard.Key key = ptrKey[i];
+        final boolean swiped = ptrSwiped[i];
+        final boolean consumed = ptrConsumed[i];
+        final boolean heldChord = ptrUsed[i] || t - ptrDownT[i] > 300;
+        forget(i);
+        if (longPressPtr == id) {
+            scheduler.removeCallbacks(longPress);
+            scheduler.removeCallbacks(repeat);
+            longPressKey = null;
+            longPressPtr = Integer.MIN_VALUE;
+        }
+        if (swiped && !key.modifier()) {
+            final Spec spec = specOf(key);
+            if (spec.swipeKeysym() != 0) {
+                fireKeysym(spec.swipeKeysym(), keyId(key));
+            }
+        } else if (!consumed && key.modifier() && heldChord
+                && sticky(key) == ExtensionKeyboard.Sticky.OFF) {
+            // Held for a chord (or just held): release, do not arm.
+            sink.keyUp(keyId(key));
+        } else if (!consumed) {
+            tap(key, t);
+        } else if (key.modifier() && sticky(key) == ExtensionKeyboard.Sticky.OFF) {
+            sink.keyUp(keyId(key));
+        }
+        changed();
+    }
+
+    @Override
+    public void claimCancelled(long t) {
+        releaseAll();
+        changed();
+    }
+
+    private void onLongPress() {
+        if (longPressKey == null) {
+            return;
+        }
+        final int i = indexOf(longPressPtr);
+        if (i < 0) {
+            return;
+        }
+        if (longPressKey.modifier()) {
+            ptrConsumed[i] = true;
+            set(longPressKey, sticky(longPressKey) == ExtensionKeyboard.Sticky.LOCKED
+                    ? ExtensionKeyboard.Sticky.OFF : ExtensionKeyboard.Sticky.LOCKED);
+            feedback(ExtensionKeyboard.Feedback.LOCK);
+        } else if (longPressKey.repeats()) {
+            ptrConsumed[i] = true;
+            scheduler.postDelayed(repeat, cfg.keyRepeatMs);
+        }
+        changed();
+    }
+
+    private void tap(ExtensionKeyboard.Key k, long t) {
+        if (!k.modifier()) {
+            fire(k);
+            return;
+        }
+        final boolean second = k == lastTapKey && t - lastTapTime <= cfg.keyDoubleTapMs;
+        lastTapKey = k;
+        lastTapTime = t;
+        if (second) {
+            set(k, sticky(k) == ExtensionKeyboard.Sticky.LOCKED
+                    ? ExtensionKeyboard.Sticky.OFF : ExtensionKeyboard.Sticky.LOCKED);
+            feedback(ExtensionKeyboard.Feedback.LOCK);
+        } else if (sticky(k) == ExtensionKeyboard.Sticky.OFF) {
+            // The touch already sent keyDown; arming keeps it down.
+            state[all.indexOf(k)] = ExtensionKeyboard.Sticky.ONESHOT;
+        } else {
+            set(k, ExtensionKeyboard.Sticky.OFF);
+        }
+    }
+
+    private void fire(ExtensionKeyboard.Key k) {
+        fireKeysym(k.keysym(), keyId(k));
+    }
+
+    private void fireKeysym(int keysym, int id) {
+        for (int i = 0; i < ptrCount; i++) {
+            if (ptrKey[i].modifier()) {
+                ptrUsed[i] = true;
+            }
+        }
+        sink.keyDown(keysym, id);
+        sink.keyUp(id);
+        releaseOneShotModifiers();
+    }
+
+    private void releaseOneShotModifiers() {
+        for (ExtensionKeyboard.Key k : all) {
+            if (k.modifier() && sticky(k) == ExtensionKeyboard.Sticky.ONESHOT) {
+                set(k, ExtensionKeyboard.Sticky.OFF);
+            }
+        }
+    }
+
+    public void clearModifiers() {
+        for (ExtensionKeyboard.Key k : all) {
+            if (k.modifier()) {
+                set(k, ExtensionKeyboard.Sticky.OFF);
+            }
+        }
+    }
+
+    private void set(ExtensionKeyboard.Key k, ExtensionKeyboard.Sticky to) {
+        final int i = all.indexOf(k);
+        if (i < 0 || state[i] == to) {
+            return;
+        }
+        final boolean was = state[i] != ExtensionKeyboard.Sticky.OFF;
+        state[i] = to;
+        final boolean now = to != ExtensionKeyboard.Sticky.OFF;
+        if (was == now) {
+            return;
+        }
+        // Another key with the same keysym (two Shifts) may hold it.
+        for (int j = 0; j < all.size(); j++) {
+            if (j != i && all.get(j).keysym() == k.keysym()
+                    && state[j] != ExtensionKeyboard.Sticky.OFF) {
+                return;
+            }
+        }
+        if (now) {
+            sink.keyDown(k.keysym(), keyId(k));
+        } else {
+            sink.keyUp(keyId(k));
+        }
+    }
+
+    private int keyId(ExtensionKeyboard.Key k) {
+        return KeySink.ID_FULL_KEYBOARD + Math.max(0, all.indexOf(k));
+    }
+
+    private void releaseAll() {
+        scheduler.removeCallbacks(longPress);
+        scheduler.removeCallbacks(repeat);
+        longPressKey = null;
+        longPressPtr = Integer.MIN_VALUE;
+        // Touch-held modifiers that were never armed.
+        for (int i = 0; i < ptrCount; i++) {
+            if (ptrKey[i].modifier()
+                    && sticky(ptrKey[i]) == ExtensionKeyboard.Sticky.OFF) {
+                sink.keyUp(keyId(ptrKey[i]));
+            }
+        }
+        ptrCount = 0;
+        clearModifiers();
+        lastTapKey = null;
+    }
+
+    private int indexOf(int id) {
+        for (int i = 0; i < ptrCount; i++) {
+            if (ptrId[i] == id) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private void forget(int i) {
+        ptrCount--;
+        ptrId[i] = ptrId[ptrCount];
+        ptrKey[i] = ptrKey[ptrCount];
+        ptrDownT[i] = ptrDownT[ptrCount];
+        ptrConsumed[i] = ptrConsumed[ptrCount];
+        ptrUsed[i] = ptrUsed[ptrCount];
+        ptrDownX[i] = ptrDownX[ptrCount];
+        ptrDownY[i] = ptrDownY[ptrCount];
+        ptrSwiped[i] = ptrSwiped[ptrCount];
+    }
+
+    private void feedback(ExtensionKeyboard.Feedback what) {
+        if (listener != null && cfg.keyboardHaptics) {
+            listener.keyFeedback(what);
+        }
+    }
+
+    private void changed() {
+        if (listener != null) {
+            listener.fullKeyboardChanged();
+        }
+    }
+
+    // ---- layout -----------------------------------------------------------
+
+    private static Spec k(String label, int keysym) {
+        return new Spec(ExtensionKeyboard.Key.normal(label, keysym, 0), 1f, null, 0);
+    }
+
+    private static Spec k(String label, int keysym, float units) {
+        return new Spec(ExtensionKeyboard.Key.normal(label, keysym, 0), units, null, 0);
+    }
+
+    /** A letter/symbol key whose swipe-up sends {@code swipe}. */
+    private static Spec ks(String label, String swipe) {
+        return new Spec(ExtensionKeyboard.Key.normal(label, label.charAt(0), 0),
+                1f, swipe, swipe.charAt(0));
+    }
+
+    private static Spec rep(String label, int keysym, float units) {
+        return new Spec(ExtensionKeyboard.Key.normal(label, keysym, 0).repeating(),
+                units, null, 0);
+    }
+
+    private static Spec mod(String label, int keysym, float units) {
+        return new Spec(ExtensionKeyboard.Key.modifier(label, null, keysym, 0),
+                units, null, 0);
+    }
+
+    private static List<Row> layout() {
+        final List<Row> rows = new ArrayList<>();
+        // Utility row: the keys a thumb keyboard has no room for elsewhere.
+        rows.add(new Row(
+                List.of(k("Esc", Keysym.ESCAPE), rep("Tab", Keysym.TAB, 1.2f),
+                        k("Caps", Keysym.CAPS_LOCK, 1.3f), mod("Win", Keysym.SUPER_L, 1.2f)),
+                List.of(k("Menu", Keysym.MENU), rep("←", Keysym.LEFT, 1f),
+                        rep("↑", Keysym.UP, 1f), rep("→", Keysym.RIGHT, 1f),
+                        rep("⌫", Keysym.BACKSPACE, 1.4f))));
+        // Letters are their lowercase keysyms; Shift held/armed at the far
+        // end makes them capitals there, exactly as on a physical keyboard.
+        // Swipe up for the digit over the top row, Sogou-style; the boundary
+        // letters (g, v) appear on both halves, as they do there.
+        rows.add(new Row(
+                List.of(ks("q", "1"), ks("w", "2"), ks("e", "3"), ks("r", "4"), ks("t", "5")),
+                List.of(ks("y", "6"), ks("u", "7"), ks("i", "8"), ks("o", "9"), ks("p", "0"))));
+        rows.add(new Row(
+                List.of(ks("a", "~"), ks("s", "!"), ks("d", "@"), ks("f", "#"), ks("g", "%")),
+                List.of(ks("g", "%"), ks("h", "\""), ks("j", "'"), ks("k", "*"), ks("l", "?"))));
+        rows.add(new Row(
+                List.of(mod("Shift", Keysym.SHIFT_L, 1.6f),
+                        ks("z", "("), ks("x", ")"), ks("c", "-"), ks("v", "_")),
+                List.of(ks("v", "_"), ks("b", "—"), ks("n", ";"), ks("m", ":"),
+                        k("Enter", Keysym.RETURN, 1.6f))));
+        rows.add(new Row(
+                List.of(mod("Ctrl", Keysym.CONTROL_L, 1.3f),
+                        mod("Alt", Keysym.ALT_L, 1.2f), ks(",", "<"),
+                        k("Space", ' ', 2.4f)),
+                List.of(k("Space", ' ', 2.4f), ks(".", ">"),
+                        // 中/英: a Shift tap toggles most remote IMEs.
+                        k("中/英", Keysym.SHIFT_L, 1.4f),
+                        rep("⌫", Keysym.BACKSPACE, 1.3f))));
+        return rows;
+    }
+}
