@@ -641,8 +641,12 @@ public final class SessionActivity extends Activity
     }
 
     boolean captureHardwareKey(KeyEvent event) {
-        // Let native capture handle its own Escape escape gesture and delivery.
-        if (SystemKeyboardCapture.supported() && SystemKeyboardCapture.enabled(this)) return false;
+        // Native capture still handles shortcuts. If the user has enabled the
+        // accessibility filter, route Escape there before system key-gesture
+        // handling can start its long-press exit hint/timer. Returning true from
+        // the filter consumes the original event, so the desktop sees it once.
+        if (SystemKeyboardCapture.supported() && SystemKeyboardCapture.enabled(this)
+                && event.getKeyCode() != KeyEvent.KEYCODE_ESCAPE) return false;
         if (view == null || locked() || isInPictureInPictureMode()) return false;
         final boolean desktopFocused = view.hasWindowFocus() && view.isFocused();
         final boolean controllerFocused = capture != null
