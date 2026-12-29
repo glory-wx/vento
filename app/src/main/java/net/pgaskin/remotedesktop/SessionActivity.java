@@ -126,6 +126,9 @@ public final class SessionActivity extends Activity
      */
     private Presentation presentation;
     private int presentationDisplayId = -1;
+    private Display.Mode presentationMode;
+    private static final String STATE_PRESENTATION_DISPLAY = "presentationDisplay";
+    private static final String STATE_PRESENTATION_MODE = "presentationMode";
     /** The phone window's soft-input mode before secondary display set it. */
     private int phoneSoftInputMode = -1;
     /** Bounded retries while a replugged display's mode settles. */
@@ -183,6 +186,10 @@ public final class SessionActivity extends Activity
         // still usable, and this screen attaches to it.
         final Session running = Sessions.byKey(sessionKey(address));
         if (running != null && !running.isClosed()) {
+            if (savedInstanceState != null) {
+                presentationDisplayId = savedInstanceState.getInt(STATE_PRESENTATION_DISPLAY, -1);
+                presentationMode = savedInstanceState.getParcelable(STATE_PRESENTATION_MODE);
+            }
             start(address, backendId);
             return;
         }
@@ -250,6 +257,8 @@ public final class SessionActivity extends Activity
         setContentView(R.layout.activity_session);
         root = findViewById(android.R.id.content);
         if (!hostOnExternalDisplay() && view.getParent() == null) {
+            presentationDisplayId = -1;
+            presentationMode = null;
             // Below everything in the layout. Added in code because the view
             // takes its host and backend as constructor arguments.
             root.addView(view, 0, new FrameLayout.LayoutParams(
@@ -273,6 +282,15 @@ public final class SessionActivity extends Activity
         if (started) {
             session.backend().focus(true);
             session.onScreen(true);
+        }
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        if (presentation != null) {
+            outState.putInt(STATE_PRESENTATION_DISPLAY, presentationDisplayId);
+            outState.putParcelable(STATE_PRESENTATION_MODE, presentationMode);
         }
     }
 
@@ -341,7 +359,8 @@ public final class SessionActivity extends Activity
      * when they reach for them.
      */
     private boolean hostOnExternalDisplay() {
-        final int target = getIntent().getIntExtra(EXTRA_TARGET_DISPLAY, -1);
+        final int target = presentationDisplayId >= 0 ? presentationDisplayId
+                : getIntent().getIntExtra(EXTRA_TARGET_DISPLAY, -1);
         if (target >= 0 && hostOnExternalDisplay(target)) {
             return true;
         }
@@ -402,13 +421,18 @@ public final class SessionActivity extends Activity
         }
         final DisplayManager dm = getSystemService(DisplayManager.class);
         final Display display = dm != null ? dm.getDisplay(target) : null;
-        if (display == null || display.getState() == Display.STATE_OFF
-                || display.getMode().getPhysicalWidth() <= 0
-                || display.getMode().getPhysicalHeight() <= 0) {
+        final Display.Mode currentMode = display != null ? display.getMode() : null;
+        if (currentMode == null || display.getState() == Display.STATE_OFF
+                || currentMode.getPhysicalWidth() <= 0 || currentMode.getPhysicalHeight() <= 0) {
             Log.i(TAG, "external display " + target + " not ready; displays: "
                     + SecondaryDisplay.dump(this));
             return false;
         }
+        // Restore the selected mode across an activity recreation on the same display.
+        final Display.Mode mode = presentationDisplayId == target && presentationMode != null
+                ? presentationMode : currentMode;
+        final int width = mode.getPhysicalWidth();
+        final int height = mode.getPhysicalHeight();
         try {
             if (view.getParent() instanceof android.view.ViewGroup parent) {
                 parent.removeView(view);
@@ -424,6 +448,14 @@ public final class SessionActivity extends Activity
             if (w != null) {
                 w.setLayout(WindowManager.LayoutParams.MATCH_PARENT,
                         WindowManager.LayoutParams.MATCH_PARENT);
+                for (Display.Mode supported : display.getSupportedModes()) {
+                    if (supported.equals(mode)) {
+                        final WindowManager.LayoutParams attrs = w.getAttributes();
+                        attrs.preferredDisplayModeId = mode.getModeId();
+                        w.setAttributes(attrs);
+                        break;
+                    }
+                }
                 w.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 // No soft keyboard in either window while the desktop is
                 // on the monitor: input is the physical keyboard and
@@ -444,14 +476,14 @@ public final class SessionActivity extends Activity
                     | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
             hidePhoneIme();
             presentationDisplayId = target;
+            presentationMode = mode;
             // One monitor at the monitor's size, whatever the connection
             // asks for elsewhere: a desktop divided over simulated
             // monitors fills this screen with half a desktop and a blank
             // head. Session-scoped (never saved), and the view retries
             // the size request until the far end grants it.
             session.setLiveOption("Monitors", "1");
-            view.setExternalDisplaySize(display.getMode().getPhysicalWidth(),
-                    display.getMode().getPhysicalHeight());
+            view.setExternalDisplaySize(width, height);
             if (capture != null) {
                 root.removeView(capture);
             }
@@ -467,18 +499,16 @@ public final class SessionActivity extends Activity
             capture.requestFocus();
             capture.syncCapture();
             Log.i(TAG, "desktop in Presentation on display " + target + " ("
-                    + display.getName() + ", "
-                    + display.getMode().getPhysicalWidth() + "x"
-                    + display.getMode().getPhysicalHeight()
+                    + display.getName() + ", fixed session " + width + "x" + height
+                    + ", mode " + mode.getModeId()
                     + "); activity on display "
                     + SecondaryDisplay.currentId(this) + "; displays: "
                     + SecondaryDisplay.dump(this));
             Toast.makeText(this, getString(
                     R.string.session_secondary_display_on,
-                    display.getMode().getPhysicalWidth(),
-                    display.getMode().getPhysicalHeight()),
+                    width, height),
                     Toast.LENGTH_LONG).show();
-            showExternalNote(display);
+            showExternalNote(width, height);
             return true;
         } catch (RuntimeException e) {
             // A ROM that refuses the Presentation window must not lose the
@@ -498,6 +528,7 @@ public final class SessionActivity extends Activity
             }
             presentation = null;
             presentationDisplayId = -1;
+            presentationMode = null;
             restorePhoneSoftInputMode();
             if (externalNote != null) {
                 root.removeView(externalNote);
@@ -537,14 +568,13 @@ public final class SessionActivity extends Activity
     }
 
     /** The phone-side note while the desktop is on the monitor. */
-    private void showExternalNote(Display display) {
+    private void showExternalNote(int width, int height) {
         if (externalNote != null) {
             root.removeView(externalNote);
         }
         externalNote = new TextView(this);
         externalNote.setText(getString(R.string.session_secondary_display_note,
-                display.getMode().getPhysicalWidth(),
-                display.getMode().getPhysicalHeight()));
+                width, height));
         externalNote.setGravity(Gravity.CENTER);
         final int pad = (int) (24 * getResources().getDisplayMetrics().density);
         externalNote.setPadding(pad, pad, pad, pad);
@@ -564,6 +594,7 @@ public final class SessionActivity extends Activity
         presentation.dismiss();
         presentation = null;
         presentationDisplayId = -1;
+        presentationMode = null;
         if (capture != null) {
             root.removeView(capture);
             capture = null;
@@ -758,29 +789,13 @@ public final class SessionActivity extends Activity
 
                 @Override
                 public void onDisplayChanged(int displayId) {
+                    // A hosted session keeps its selected size until display removal.
                     if (presentation == null
                             && displayId != Display.DEFAULT_DISPLAY) {
                         // The mode settling after a plug-in, or a display
                         // waking: the added event may have come too early
                         // to host on.
                         scheduleMaybeHost();
-                    } else if (displayId == presentationDisplayId
-                            && view != null) {
-                        // Same monitor, new mode (resolution switch at the
-                        // monitor, or a replug the system kept the id
-                        // for): ask the desktop for the new size.
-                        final DisplayManager dm =
-                                getSystemService(DisplayManager.class);
-                        final Display display = dm != null
-                                ? dm.getDisplay(displayId) : null;
-                        if (display != null
-                                && display.getState() != Display.STATE_OFF
-                                && display.getMode().getPhysicalWidth() > 0
-                                && display.getMode().getPhysicalHeight() > 0) {
-                            view.setExternalDisplaySize(
-                                    display.getMode().getPhysicalWidth(),
-                                    display.getMode().getPhysicalHeight());
-                        }
                     }
                 }
             };
@@ -1137,7 +1152,7 @@ public final class SessionActivity extends Activity
         // no longer exists — take the desktop back first, then rescan.
         if (presentation != null && dm != null) {
             final Display hosted = dm.getDisplay(presentationDisplayId);
-            if (hosted == null || hosted.getState() == Display.STATE_OFF) {
+            if (hosted == null) {
                 Log.i(TAG, "display " + presentationDisplayId
                         + " gone while away; desktop back on phone");
                 unhostFromExternalDisplay();
